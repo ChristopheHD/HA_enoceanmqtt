@@ -60,3 +60,10 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Create the name of the Grafana dashboard ConfigMap.
+*/}}
+{{- define "ha-enoceanmqtt.dashboardConfigMapName" -}}
+{{- printf "%s-dashboard" (include "ha-enoceanmqtt.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}

@@ -13,6 +13,20 @@ image version `1.1.0`.
 
 This document provides detailed configuration options for the Home Assistant Helm chart.
 
+To expose metrics and create a Prometheus Operator monitor, enable both
+`metrics.enabled` and `metrics.podMonitor.enabled`. The `PodMonitor`
+resource requires the Prometheus Operator CRD to be installed in the cluster.
+When `metrics.lastSeen.enabled` is enabled, the last-seen gauge includes the
+`name`, `address`, `rorg`, `func`, and `type` labels.
+To provision the included Grafana dashboard through the Grafana sidecar,
+enable `grafana.dashboard.enabled`. The dashboard ConfigMap is labeled
+`grafana_dashboard: "1"`; additional labels and annotations can be supplied
+through `grafana.dashboard.labels` and `grafana.dashboard.annotations`. The
+device table is populated when both `metrics.enabled` and
+`metrics.lastSeen.enabled` are enabled.
+The liveness probe checks the local HTTP server and the readiness probe checks
+MQTT connectivity; both are independent from the metrics endpoint.
+
 | Parameter | Description | Default |
 | --------- | ----------- | ------- |
 | `namespaceOverride` | Override the namespace | `.Release.Namespace` |
@@ -56,3 +70,15 @@ This document provides detailed configuration options for the Home Assistant Hel
 | `configMount` | Mount spec for config, allow override | `[]` |
 | `initContainers` | List of initialization containers | `[]` |
 | `enoceanmqtt` | Software configuration bloc, see values for details | `{}` |
+| `metrics.enabled` | Enable the Prometheus metrics endpoint | `false` |
+| `metrics.port` | Port exposed by the Prometheus metrics endpoint | `8000` |
+| `metrics.lastSeen.enabled` | Enable per-device last-seen metrics | `false` |
+| `metrics.podMonitor.enabled` | Create a Prometheus Operator PodMonitor | `false` |
+| `metrics.podMonitor.interval` | PodMonitor scrape interval | `30s` |
+| `metrics.podMonitor.scrapeTimeout` | PodMonitor scrape timeout | `10s` |
+| `grafana.dashboard.enabled` | Create the Grafana dashboard ConfigMap | `false` |
+| `grafana.dashboard.labels` | Additional labels for Grafana dashboard discovery | `{}` |
+| `grafana.dashboard.annotations` | Annotations for the Grafana dashboard ConfigMap | `{}` |
+| `livenessProbe.enabled` | Enable the local HTTP liveness probe | `true` |
+| `livenessProbe.port` | Local HTTP liveness port | `8080` |
+| `readinessProbe.enabled` | Enable the MQTT readiness probe | `true` |

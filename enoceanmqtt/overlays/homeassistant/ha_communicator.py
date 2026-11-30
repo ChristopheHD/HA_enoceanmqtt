@@ -135,6 +135,8 @@ class HACommunicator(Communicator):
         if return_code == 0:
             self._discovery_pending = True
             self._mqtt_connected = True
+            self.metrics.set_mqtt_connected(True)
+            self.liveness_probe.set_mqtt_connected(True)
             logging.info("Succesfully connected to MQTT broker.")
             # listen to enocean send requests
             for cur_sensor in self.sensors:
@@ -152,6 +154,9 @@ class HACommunicator(Communicator):
             # Announce the bridge as online once discovery and the EnOcean sender are ready.
             self._maybe_publish_bridge_online()
         else:
+            self.metrics.set_mqtt_connected(False)
+            self.liveness_probe.set_mqtt_connected(False)
+            self.metrics.record_error("mqtt")
             logging.error("Error connecting to MQTT broker: %s",
                           self.CONNECTION_RETURN_CODE[return_code]
                           if return_code < len(self.CONNECTION_RETURN_CODE) else return_code)
@@ -255,10 +260,12 @@ class HACommunicator(Communicator):
         # Intercept system messages
         if '/__system' in msg.topic:
             self._handle_system_msg(msg)
+            self.metrics.record_mqtt_message(True)
         # Intercept MQTT delete requests
         elif msg.topic.startswith(self._mqtt_discovery_prefix) and msg.topic.endswith('/config'):
             if len(msg.payload) == 0:
                 self._handle_system_msg(msg, delete=True)
+            self.metrics.record_mqtt_message(True)
         # Device messages
         else:
             super()._on_mqtt_message(_mqtt_client, _userdata, msg)
