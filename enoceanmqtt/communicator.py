@@ -107,6 +107,8 @@ class Communicator:
         self.enocean.start()
         # last program (setpoint) sent to D2-33 heaters, by address
         self._heater_programs = {}
+        # when the time and date were last sent to D2-33 heaters (monotonic clock)
+        self._heater_time_synced = None
 
     def _open_database(self):
         '''open the device database'''
@@ -1063,10 +1065,30 @@ class Communicator:
             logging.debug("%s: no answer to heater message MID %d REQ %d", sensor['name'], mid, req)
             return
         logging.debug("%s: answering heater message MID %d REQ %d", sensor['name'], mid, req)
-        answer = {key: value for key, value in sensor.items()
-                  if key not in ('data', 'raw_data', 'default_data', 'learn')}
-        answer['data'] = data
-        self._send_packet(answer, packet.sender, data['MID'])
+        self._send_heater(sensor, packet.sender, data)
+
+    def _send_heater(self, sensor, destination, data):
+        '''send data to a D2-33 heater, without using nor changing the data buffer of its sensor'''
+        message = {key: value for key, value in sensor.items()
+                   if key not in ('data', 'raw_data', 'default_data', 'learn')}
+        message['data'] = data
+        self._send_packet(message, destination, data['MID'])
+
+    def _sync_heater_time(self):
+        '''send the time and date to D2-33 heaters, once the transmitter ID is known then daily.
+
+        A heater that lost its clock (power cut) does not always request the time, and acknowledges
+        programs without applying them.'''
+        now = time.monotonic()
+        if self.enocean_sender is None or (
+                self._heater_time_synced is not None
+                and now - self._heater_time_synced < heater.TIME_SYNC_INTERVAL):
+            return
+        self._heater_time_synced = now
+        for sensor in self.sensors:
+            if heater.is_heater(sensor):
+                logging.debug("%s: sending time and date", sensor['name'])
+                self._send_heater(sensor, self._address_bytes(sensor['address']), heater.time_and_date())
 
     #=============================================================================================
     # RUN LOOP
@@ -1086,6 +1108,8 @@ class Communicator:
                 if self.enocean_sender is None:
                     self.enocean_sender = self.enocean.base_id
                     self._log_gateway_info()
+
+                self._sync_heater_time()
 
                 # Loop to empty the queue...
                 try:

@@ -1,6 +1,7 @@
 import datetime
 import os
 import tempfile
+import types
 import unittest
 
 from test_bridge_state import MemorySecureStore, install_fake_dependencies
@@ -105,6 +106,42 @@ class HeaterTests(unittest.TestCase):
             heater.datetime.datetime = original
         self.assertEqual(comm.answers, [({'MID': 3, 'DAY': 26, 'MON': 10, 'YR': 2026, 'MIN': 30,
                                           'HR': 14, 'DAYW': 0}, HEATER_ID, 3)])
+
+    def test_time_and_date_are_sent_at_startup_then_daily(self):
+        comm, sensor = self.make_communicator(data={'MID': 2, 'TSP': 19})
+        original_datetime = heater.datetime.datetime
+        original_time = communicator_module.time
+        clock = types.SimpleNamespace(monotonic=lambda: clock.now, now=1000.0)
+        heater.datetime.datetime = FixedDatetime
+        communicator_module.time = clock
+        try:
+            # not before the transmitter ID is known
+            comm._sync_heater_time()
+            self.assertEqual(comm.answers, [])
+
+            comm.enocean_sender = [0xFF, 0x8C, 0x1C, 0x80]
+            comm._sync_heater_time()
+            expected = ({'MID': 3, 'DAY': 26, 'MON': 10, 'YR': 2026, 'MIN': 30, 'HR': 14, 'DAYW': 0}, HEATER_ID, 3)
+            self.assertEqual(comm.answers, [expected])
+
+            clock.now += heater.TIME_SYNC_INTERVAL - 1
+            comm._sync_heater_time()
+            self.assertEqual(comm.answers, [expected])
+
+            clock.now += 1
+            comm._sync_heater_time()
+            self.assertEqual(comm.answers, [expected, expected])
+        finally:
+            heater.datetime.datetime = original_datetime
+            communicator_module.time = original_time
+        # the data buffer of the heater is left as it was
+        self.assertEqual(sensor['data'], {'MID': 2, 'TSP': 19})
+
+    def test_time_and_date_are_not_sent_to_other_devices(self):
+        comm, _ = self.make_communicator(func=0x50)
+        comm.enocean_sender = [0xFF, 0x8C, 0x1C, 0x80]
+        comm._sync_heater_time()
+        self.assertEqual(comm.answers, [])
 
     def test_program_request_is_answered_with_last_program(self):
         comm, sensor = self.make_communicator()
