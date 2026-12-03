@@ -1,4 +1,5 @@
 enocean-mqtt==0.1.4
+enocean==1.0.0
 pyyaml==6.0.2
 tinydb==4.8.2
 prometheus-client==0.21.1
