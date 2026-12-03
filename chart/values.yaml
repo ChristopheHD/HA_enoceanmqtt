@@ -101,7 +101,7 @@ configMount:
 extraVolumeMounts: []
   # - name: hook-run-scripts
   #   mountPath: /hooks
-extraVolumes:
+extraVolumes: []
   # - name: hook-run-scripts
   #   configMap:
 
