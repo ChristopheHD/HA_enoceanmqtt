@@ -92,8 +92,8 @@ package_install tinydb==4.7.1
 package_install prometheus-client==0.21.1
 
 printf "\n==================================================\n"
-printf "Install Custom Python EnOcean Library\n\n"
-pip3 install --user --force-reinstall git+https://github.com/mak-gitdev/enocean.git
+printf "Install Python EnOcean Library\n\n"
+pip3 install --user --force-reinstall enocean==1.0.0
 
 printf "\n==================================================\n"
 printf "Install enocean-mqtt\n\n"
