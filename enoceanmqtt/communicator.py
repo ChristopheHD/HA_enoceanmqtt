@@ -18,6 +18,8 @@ import paho.mqtt.client as mqtt
 
 from enoceanmqtt import heater
 from enoceanmqtt.database import open_database
+from enoceanmqtt.health import LivenessProbe
+from enoceanmqtt.metrics import RuntimeMetrics
 from enoceanmqtt.secure_store import SecureStore
 
 
@@ -47,6 +49,8 @@ class Communicator:
         self._gateway_info_logged = False
         self._gateway_info = {}
         self.build_version = self._load_build_version()
+        self.metrics = RuntimeMetrics(self.conf)
+        self.liveness_probe = LivenessProbe(self.conf)
 
         # sender will be automatically determined
         self.enocean_sender = None
@@ -355,9 +359,11 @@ class Communicator:
         """publish the retained bridge availability state"""
         if state == self.BRIDGE_STATE_ONLINE:
             if self._bridge_state == self.BRIDGE_STATE_ONLINE or not self._bridge_is_ready():
+                self.metrics.set_bridge_ready(self._bridge_state == self.BRIDGE_STATE_ONLINE)
                 return False
         elif state == self.BRIDGE_STATE_OFFLINE:
             if self.mqtt is None or not self._mqtt_connected:
+                self.metrics.set_bridge_ready(False)
                 return False
 
         logging.debug("Publishing bridge state %s to %s", state, self._bridge_state_topic())
@@ -365,10 +371,12 @@ class Communicator:
                                          self._bridge_state_payload(state),
                                          retain=True)
         self._bridge_state = state
+        self.metrics.set_bridge_ready(state == self.BRIDGE_STATE_ONLINE)
         return publish_info
 
     def _maybe_publish_bridge_online(self):
         """publish bridge online once both MQTT and EnOcean are ready"""
+        self.metrics.set_bridge_ready(self._bridge_state == self.BRIDGE_STATE_ONLINE)
         return self._publish_bridge_state(self.BRIDGE_STATE_ONLINE)
 
     def _mqtt_loop_is_alive(self):
@@ -382,6 +390,8 @@ class Communicator:
         '''callback for when the client receives a CONNACK response from the MQTT server.'''
         if return_code == 0:
             self._mqtt_connected = True
+            self.metrics.set_mqtt_connected(True)
+            self.liveness_probe.set_mqtt_connected(True)
             logging.info("Succesfully connected to MQTT broker.")
             # listen to enocean send requests
             for cur_sensor in self.sensors:
@@ -389,6 +399,9 @@ class Communicator:
                 mqtt_client.subscribe(cur_sensor['name']+'/req/#')
             self._maybe_publish_bridge_online()
         else:
+            self.metrics.set_mqtt_connected(False)
+            self.liveness_probe.set_mqtt_connected(False)
+            self.metrics.record_error("mqtt")
             logging.error("Error connecting to MQTT broker: %s",
                           self.CONNECTION_RETURN_CODE[return_code]
                           if return_code < len(self.CONNECTION_RETURN_CODE) else return_code)
@@ -396,6 +409,9 @@ class Communicator:
     def _on_disconnect(self, _mqtt_client, _userdata, return_code):
         '''callback for when the client disconnects from the MQTT server.'''
         self._mqtt_connected = False
+        self.metrics.set_mqtt_connected(False)
+        self.liveness_probe.set_mqtt_connected(False)
+        self.metrics.set_bridge_ready(False)
         self._bridge_state = self.BRIDGE_STATE_OFFLINE
         if return_code == 0:
             logging.warning("Successfully disconnected from MQTT broker")
@@ -423,10 +439,12 @@ class Communicator:
 
         if not found_topic:
             logging.warning("Unexpected or erroneous MQTT message: %s: %s", msg.topic, msg.payload)
+        self.metrics.record_mqtt_message(found_topic)
 
     def _on_mqtt_publish(self, _mqtt_client, _userdata, _mid):
         '''the callback for when a PUBLISH message is successfully sent to the MQTT server.'''
         #logging.debug("Published MQTT message "+str(mid))
+        self.metrics.record_mqtt_publish()
 
 
     def shutdown(self):
@@ -447,6 +465,8 @@ class Communicator:
 
         if self.enocean is not None and self.enocean.is_alive():
             self.enocean.stop()
+        self.liveness_probe.close()
+        self.metrics.close()
 
 
     #=============================================================================================
@@ -895,6 +915,7 @@ class Communicator:
         # send it
         logging.info("sending: %s", packet)
         self.enocean.send(packet)
+        self.metrics.record_enocean_send()
 
     @staticmethod
     def _address_bytes(address):
@@ -960,6 +981,7 @@ class Communicator:
 
         # skip ignored sensors
         if found_sensor and 'ignore' in found_sensor and found_sensor['ignore']:
+            self.metrics.record_radio_message_ignored()
             return
 
         # log packet, if not disabled
@@ -971,8 +993,17 @@ class Communicator:
 
         # abort loop if sensor not found
         if not found_sensor:
+            self.metrics.record_radio_message_unmatched()
             logging.info("unknown sensor: %s (RORG = %s)", enocean.utils.to_hex_string(packet.sender), hex(packet.rorg))
             return
+
+        self.metrics.record_device_last_seen(
+            self._device_name_label(found_sensor),
+            self._device_address_label(packet.sender),
+            self._device_identifier_label(found_sensor.get('rorg')),
+            self._device_identifier_label(found_sensor.get('func')),
+            self._device_identifier_label(found_sensor.get('type')),
+        )
 
         # Handling EnOcean library decision to set learn to True by default.
         # Only 1BS and 4BS are correctly handled by the EnOcean library.
@@ -994,6 +1025,30 @@ class Communicator:
         # check for neccessary reply
         if str(found_sensor.get('answer')) in ("True", "true", "1"):
             self._reply_packet(packet, found_sensor)
+
+    @staticmethod
+    def _device_address_label(address):
+        """format an EnOcean address consistently for a Prometheus label"""
+        try:
+            return f"{enocean.utils.combine_hex(address):08X}"
+        except (TypeError, ValueError):
+            return str(address)
+
+    @staticmethod
+    def _device_identifier_label(value):
+        """format an RORG/func/type identifier for a Prometheus label"""
+        try:
+            return f"0x{int(value):02X}"
+        except (TypeError, ValueError):
+            return str(value)
+
+    @staticmethod
+    def _device_name_label(sensor):
+        """return the configured device name for a Prometheus label"""
+        name = str(sensor.get('name', ''))
+        if sensor.get('model') and '/' in name:
+            return name.rsplit('/', 1)[0]
+        return name
 
 
     #=============================================================================================
@@ -1050,6 +1105,7 @@ class Communicator:
                                  optional=[0x03] + destination + [0xFF, 0x00])
             logging.info("sending: %s", packet)
             self.enocean.send(packet)
+            self.metrics.record_enocean_send()
 
     #=============================================================================================
     # D2-33 HEATERS
@@ -1076,11 +1132,14 @@ class Communicator:
         try:
             # start endless loop for listening
             while not self._shutdown_requested:
+                self.metrics.heartbeat()
                 if not self.enocean.is_alive():
+                    self.metrics.set_enocean_connected(False)
                     break
                 if not self._mqtt_loop_is_alive():
                     logging.error("MQTT network loop thread has stopped; shutting down bridge")
                     break
+                self.metrics.set_enocean_connected(True)
 
                 # Request transmitter ID, if needed
                 if self.enocean_sender is None:
@@ -1091,6 +1150,13 @@ class Communicator:
                 try:
                     # get next packet
                     packet = self.enocean.receive.get(block=True, timeout=1)
+                    if packet.packet_type == PACKET.RADIO:
+                        packet_type = "radio"
+                    elif packet.packet_type == PACKET.RESPONSE:
+                        packet_type = "response"
+                    else:
+                        packet_type = "other"
+                    self.metrics.record_enocean_packet(packet_type)
 
                     # check packet type
                     if packet.packet_type == PACKET.RADIO:

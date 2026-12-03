@@ -27,6 +27,11 @@ data:
     mqtt_ssl_certfile = {{ .Values.enoceanmqtt.mqtt_ssl_certfile }}
     mqtt_ssl_keyfile  = {{ .Values.enoceanmqtt.mqtt_ssl_keyfile }}
     mqtt_ssl_insecure = {{ .Values.enoceanmqtt.mqtt_ssl_insecure }}
+    prometheus_enabled = {{ .Values.metrics.enabled }}
+    prometheus_port = {{ .Values.metrics.port }}
+    prometheus_last_seen = {{ .Values.metrics.lastSeen.enabled }}
+    liveness_probe = {{ .Values.livenessProbe.enabled }}
+    liveness_probe_port = {{ .Values.livenessProbe.port }}
 
     {{- range $device_name, $spec := .Values.enoceanmqtt.devices }}
     [{{ $device_name }}]

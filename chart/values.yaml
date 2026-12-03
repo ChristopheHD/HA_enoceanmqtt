@@ -47,6 +47,52 @@ securityContext:
   # required to open device
   runAsNonRoot: false
 
+# -- Expose the application metrics endpoint.
+metrics:
+  enabled: false
+  port: 8000
+  # -- Expose one last-seen gauge per configured device address.
+  lastSeen:
+    enabled: false
+  # -- Create a Prometheus Operator PodMonitor for the metrics endpoint.
+  podMonitor:
+    enabled: false
+    labels: {}
+    annotations: {}
+    interval: 30s
+    scrapeTimeout: 10s
+    path: /metrics
+    scheme: http
+    honorLabels: false
+    relabelings: []
+    metricRelabelings: []
+
+# -- Provision a Grafana dashboard through a labeled ConfigMap.
+grafana:
+  dashboard:
+    enabled: false
+    labels: {}
+    annotations: {}
+
+# -- Enable the local HTTP liveness endpoint.
+livenessProbe:
+  enabled: true
+  port: 8080
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+  successThreshold: 1
+
+# -- Check that MQTT is connected before routing traffic to the pod.
+readinessProbe:
+  enabled: true
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+  successThreshold: 1
+
 configMount:
   mountPath: /config/enoceanmqtt.conf
   subPath: enoceanmqtt.conf

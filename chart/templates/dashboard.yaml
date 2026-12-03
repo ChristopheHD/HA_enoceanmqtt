@@ -1,0 +1,20 @@
+{{- if .Values.grafana.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ha-enoceanmqtt.dashboardConfigMapName" . }}
+  labels:
+    {{- include "ha-enoceanmqtt.labels" . | nindent 4 }}
+    # Default label consumed by the Grafana sidecar.
+    grafana_dashboard: "1"
+    {{- with .Values.grafana.dashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.grafana.dashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  ha-enoceanmqtt.json: |-
+{{ .Files.Get "dashboard/ha-enoceanmqtt.json" | indent 4 }}
+{{- end }}

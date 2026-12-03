@@ -89,6 +89,7 @@ cd ${INSTALL_DIR}
 
 package_install pyyaml==6.0.1
 package_install tinydb==4.7.1
+package_install prometheus-client==0.21.1
 
 printf "\n==================================================\n"
 printf "Install Custom Python EnOcean Library\n\n"

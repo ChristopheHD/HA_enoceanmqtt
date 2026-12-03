@@ -1,0 +1,228 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "affinity": { "type": "object" },
+    "configMount": { "type": "object" },
+    "deploymentAnnotations": { "type": "object" },
+    "enoceanmqtt": {
+      "type": "object",
+      "properties": {
+        "debug": { "type": "boolean" },
+        "port": { "type": "string", "minLength": 1 },
+        "log_packets": { "type": ["boolean", "integer", "string"] },
+        "overlay": { "type": "string", "minLength": 1 },
+        "mqtt_discovery_prefix": { "type": "string" },
+        "mqtt_host": { "type": ["string", "null"] },
+        "mqtt_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "mqtt_client_id": { "type": "string" },
+        "mqtt_keepalive": { "type": "integer", "minimum": 0 },
+        "mqtt_prefix": { "type": "string" },
+        "mqtt_user": { "type": "string" },
+        "mqtt_pwd": { "type": "string" },
+        "mqtt_ssl": { "type": "boolean" },
+        "mqtt_ssl_ca_certs": { "type": "string" },
+        "mqtt_ssl_certfile": { "type": "string" },
+        "mqtt_ssl_keyfile": { "type": "string" },
+        "mqtt_ssl_insecure": { "type": "boolean" },
+        "mqtt_debug": { "type": "boolean" },
+        "devices": { "type": "object", "additionalProperties": { "type": "object" } }
+      },
+      "additionalProperties": true
+    },
+    "env": { "type": "array", "items": { "type": "object" } },
+    "envFrom": { "type": "array", "items": { "type": "object" } },
+    "extraVolumeMounts": { "type": "array", "items": { "type": "object" } },
+    "extraVolumes": { "type": "array", "items": { "type": "object" } },
+    "fullnameOverride": { "type": "string" },
+    "grafana": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "labels": { "type": "object" },
+            "annotations": { "type": "object" }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] },
+        "tag": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
+    "initContainers": { "type": "array", "items": { "type": "object" } },
+    "livenessProbe": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 },
+        "successThreshold": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "lastSeen": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          },
+          "additionalProperties": true
+        },
+        "podMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "labels": { "type": "object" },
+            "annotations": { "type": "object" },
+            "interval": { "type": "string", "minLength": 1 },
+            "scrapeTimeout": { "type": "string", "minLength": 1 },
+            "path": { "type": "string", "minLength": 1 },
+            "scheme": { "type": "string", "enum": ["http", "https"] },
+            "honorLabels": { "type": "boolean" },
+            "relabelings": { "type": "array", "items": { "type": "object" } },
+            "metricRelabelings": { "type": "array", "items": { "type": "object" } }
+          },
+          "additionalProperties": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["podMonitor"],
+            "properties": {
+              "podMonitor": {
+                "required": ["enabled"],
+                "properties": { "enabled": { "const": true } }
+              }
+            }
+          },
+          "then": {
+            "properties": { "enabled": { "const": true } }
+          }
+        }
+      ],
+      "additionalProperties": true
+    },
+    "nameOverride": { "type": "string" },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "flavor": { "type": "string", "enum": ["kubernetes", "cilium"] },
+        "ingress": { "type": "array", "items": { "type": "object" } },
+        "egress": { "type": "array", "items": { "type": "object" } },
+        "cilium": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "nodeSelector": { "type": "object" },
+    "persistence": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingClaim": { "type": "string" },
+        "mountPath": { "type": "string" },
+        "subPath": { "type": "string" },
+        "storageClass": { "type": "string" },
+        "size": { "type": "string" },
+        "accessMode": { "type": "string" },
+        "annotations": { "type": "object" },
+        "matchLabels": { "type": "object" },
+        "matchExpressions": { "type": "array", "items": { "type": "object" } }
+      },
+      "additionalProperties": true
+    },
+    "podAnnotations": { "type": "object" },
+    "podSecurityContext": { "type": "object" },
+    "readinessProbe": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 },
+        "successThreshold": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "resources": { "type": "object" },
+    "securityContext": { "type": "object" },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean" },
+        "annotations": { "type": "object" },
+        "name": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "strategy": { "type": "object" },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
+    "usbDevice": { "type": ["string", "null"] }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["readinessProbe"],
+        "properties": {
+          "readinessProbe": {
+            "required": ["enabled"],
+            "properties": { "enabled": { "const": true } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "livenessProbe": {
+            "required": ["enabled"],
+            "properties": { "enabled": { "const": true } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["grafana"],
+        "properties": {
+          "grafana": {
+            "required": ["dashboard"],
+            "properties": {
+              "dashboard": {
+                "required": ["enabled"],
+                "properties": { "enabled": { "const": true } }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "required": ["enabled"],
+            "properties": { "enabled": { "const": true } }
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": true
+}
