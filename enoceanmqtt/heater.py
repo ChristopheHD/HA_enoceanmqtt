@@ -16,6 +16,9 @@ REQ_TIME_AND_DATE = 3
 REQ_INFORMATION = 4
 REQ_ACKNOWLEDGE = 15
 
+# seconds between two time and date messages sent to a heater
+TIME_SYNC_INTERVAL = 24 * 3600
+
 
 def is_heater(sensor):
     '''whether a sensor is an EEP D2-33-00 heater'''
@@ -27,6 +30,13 @@ def is_program(data):
     return data.get('MID') == MID_PROGRAM
 
 
+def time_and_date():
+    '''data of the message setting the clock of a heater to the current local time'''
+    now = datetime.datetime.now()
+    return {'MID': MID_TIME_AND_DATE, 'DAY': now.day, 'MON': now.month, 'YR': now.year,
+            'MIN': now.minute, 'HR': now.hour, 'DAYW': now.weekday()}
+
+
 def answer(mid, req, program):
     '''data of the answer to a message of a heater, None if it needs no answer.
 
@@ -35,9 +45,7 @@ def answer(mid, req, program):
         # Program request: send the program again, the heater is stopped without one
         return program
     if mid == MID_REQUEST_AND_STATUS and req == REQ_TIME_AND_DATE:
-        now = datetime.datetime.now()
-        return {'MID': MID_TIME_AND_DATE, 'DAY': now.day, 'MON': now.month, 'YR': now.year,
-                'MIN': now.minute, 'HR': now.hour, 'DAYW': now.weekday()}
+        return time_and_date()
     if (mid == MID_REQUEST_AND_STATUS and req in (REQ_EXTERNAL_TEMPERATURE, REQ_INFORMATION)) \
             or 9 <= mid <= 13:
         # Event data, or external temperature request (no external temperature):
