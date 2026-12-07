@@ -120,6 +120,8 @@ with temperature, heating, window, presence, derogation and energy entities.
   retained on MQTT so that Home Assistant reads it back and `enoceanmqtt` sends it again when restarted;
 - the messages of the heater are acknowledged, and its time and program requests answered,
   as required by the EEP;
+- the time and date are sent to the heater at startup then every 24 hours, as a heater that lost its clock
+  (power cut) may not request them and then does not apply its setpoint;
 - these heaters communicate securely (see [Secure devices](#secure-devices)): to pair one,
   put it into pairing mode from its control panel, then press its `secure_teachin` button within a minute.
   As done by their gateway, the secure teach-in is sent in 3 telegrams;
