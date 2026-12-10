@@ -388,6 +388,17 @@ class BridgeStateTests(unittest.TestCase):
         self.assertTrue(comm._shutdown_requested)
         self.assertIn(('loop_stop',), comm.mqtt.events)
 
+    def test_gateway_info_is_rechecked_after_sender_is_known(self):
+        comm = self.make_communicator()
+        comm.enocean = LoopOnceEnocean()
+        comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
+        checks = []
+        comm._log_gateway_info = lambda: checks.append(True)
+
+        comm.run()
+
+        self.assertTrue(checks)
+
     def test_online_is_republished_after_mqtt_reconnect(self):
         comm = self.make_communicator(prefix='custom/root/')
         comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
@@ -514,6 +525,7 @@ class BridgeStateTests(unittest.TestCase):
     def test_esp3_collection_reads_version_when_sent_through_communicator(self):
         comm = self.make_communicator(prefix='custom/root/')
         comm.enocean = types.SimpleNamespace(
+            base_id=None,
             port='/dev/ttyUSB0',
             sent=[],
             is_alive=lambda: True,
@@ -578,9 +590,12 @@ class BridgeStateTests(unittest.TestCase):
                     raise queue.Empty
                 return self.packets.pop(0)
 
+            def put(self, packet):
+                self.packets.append(packet)
+
         unrelated_packet = types.SimpleNamespace(
             packet_type=2,
-            data=[0x00, 0xff, 0xeb, 0xe8, 0x80],
+            data=[0x01, 0xff, 0xeb, 0xe8, 0x80],
         )
         version_packet = types.SimpleNamespace(
             packet_type=2,
@@ -609,12 +624,13 @@ class BridgeStateTests(unittest.TestCase):
             'chipId': '058ad7d1',
             'appDescription': 'GATEWAYCTRL',
         })
+        self.assertIs(comm.enocean.receive.get(), unrelated_packet)
         self.assertEqual(len(comm.enocean.sent), 1)
 
-    def test_esp3_collection_ignores_base_id_response_before_version(self):
+    def test_esp3_collection_keeps_radio_and_uses_base_id_response_before_version(self):
         comm = self.make_communicator(prefix='custom/root/')
         comm.enocean = types.SimpleNamespace(
-            base_id=[0xFF, 0xEB, 0xE8, 0x80],
+            base_id=None,
             port='/dev/ttyUSB0',
             sent=[],
             is_alive=lambda: True,
@@ -630,10 +646,14 @@ class BridgeStateTests(unittest.TestCase):
                     raise queue.Empty
                 return self.packets.pop(0)
 
+            def put(self, packet):
+                self.packets.append(packet)
+
         base_id_packet = types.SimpleNamespace(
             packet_type=2,
             data=[0x00, 0xFF, 0xEB, 0xE8, 0x80],
         )
+        radio_packet = types.SimpleNamespace(packet_type=1, data=[0x84, 0x4E, 0x35])
         version_packet = types.SimpleNamespace(
             packet_type=2,
             data=[
@@ -647,7 +667,7 @@ class BridgeStateTests(unittest.TestCase):
                 0x00, 0x00, 0x00, 0x00, 0x00,
             ],
         )
-        comm.enocean.receive = FakeResponseQueue([base_id_packet, version_packet])
+        comm.enocean.receive = FakeResponseQueue([radio_packet, base_id_packet, version_packet])
 
         def fake_send(packet):
             comm.enocean.sent.append(packet)
@@ -662,6 +682,8 @@ class BridgeStateTests(unittest.TestCase):
             'appDescription': 'GATEWAYCTRL',
         })
         self.assertEqual(comm._gateway_base_id, 'FF:EB:E8:80')
+        self.assertEqual(comm.enocean.base_id, [0xFF, 0xEB, 0xE8, 0x80])
+        self.assertIs(comm.enocean.receive.get(), radio_packet)
         self.assertEqual(len(comm.enocean.sent), 1)
 
     def test_gateway_info_retries_until_delayed_tcp_metadata_arrives(self):
