@@ -72,11 +72,17 @@ class TCPClientCommunicator(Communicator):
                     if data is not None:
                         if not data:
                             raise ConnectionError('TCP connection closed by gateway')
-                        pending_request = None
-                        response_deadline = None
                         self._buffer.extend(bytearray(data))
                         try:
+                            receive_size = self.receive.qsize()
                             self.parse()
+                            if pending_request is not None:
+                                with self.receive.mutex:
+                                    new_packets = list(self.receive.queue)[receive_size:]
+                                if any(getattr(packet, 'packet_type', None) == PACKET.RESPONSE
+                                       for packet in new_packets):
+                                    pending_request = None
+                                    response_deadline = None
                         except Exception as e:
                             self.logger.error('Exception occured while parsing: ' + str(e))
 

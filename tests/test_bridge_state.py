@@ -661,7 +661,48 @@ class BridgeStateTests(unittest.TestCase):
             'chipId': '058ad7d1',
             'appDescription': 'GATEWAYCTRL',
         })
+        self.assertEqual(comm._gateway_base_id, 'FF:EB:E8:80')
         self.assertEqual(len(comm.enocean.sent), 1)
+
+    def test_gateway_info_retries_until_delayed_tcp_metadata_arrives(self):
+        comm = self.make_communicator(prefix='custom/root/')
+        comm.enocean = types.SimpleNamespace(
+            base_id=None,
+            send=lambda packet: None,
+            receive=types.SimpleNamespace(get=lambda block=True, timeout=None: (_ for _ in()).throw(queue.Empty)),
+            is_alive=lambda: True,
+            stop=lambda: None,
+        )
+
+        comm._gateway_info_retry_at = 0
+        comm._log_gateway_info()
+        self.assertFalse(comm._gateway_info_logged)
+        self.assertTrue(comm._gateway_info)
+
+        comm.enocean.base_id = [0xFF, 0xCC, 0x96, 0x00]
+        comm.enocean.send = lambda packet: None
+        comm.enocean.receive = types.SimpleNamespace(
+            get=lambda block=True, timeout=None: types.SimpleNamespace(
+                packet_type=2,
+                data=[
+                    0x00,
+                    0x02, 0x0f, 0x00, 0x00,
+                    0x02, 0x06, 0x09, 0x00,
+                    0x05, 0x8a, 0xd7, 0xd1, 0x45,
+                    0x4f, 0x01, 0x03, 0x47,
+                    0x41, 0x54, 0x45, 0x57, 0x41, 0x59,
+                    0x43, 0x54, 0x52, 0x4c,
+                    0x00, 0x00, 0x00, 0x00, 0x00,
+                ],
+            )
+        )
+        comm._gateway_info_retry_at = 0
+        comm.enocean_sender = comm.enocean.base_id
+        comm._log_gateway_info()
+
+        self.assertTrue(comm._gateway_info_logged)
+        self.assertEqual(comm._gateway_info['base_id'], 'FF:CC:96:00')
+        self.assertEqual(comm._gateway_info['esp3']['appDescription'], 'GATEWAYCTRL')
 
 class DiscoveryAvailabilityTests(unittest.TestCase):
     def make_ha_communicator(self):
