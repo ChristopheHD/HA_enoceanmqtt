@@ -252,7 +252,9 @@ class HACommunicator(Communicator):
     def _maybe_publish_bridge_online(self):
         """keep the bridge offline until its discovery has been published"""
         if getattr(self, '_discovery_pending', False):
-            return False
+            self._publish_discovery_if_ready()
+            if self._discovery_pending:
+                return False
         return super()._maybe_publish_bridge_online()
 
     def _on_mqtt_message(self, _mqtt_client, _userdata, msg):

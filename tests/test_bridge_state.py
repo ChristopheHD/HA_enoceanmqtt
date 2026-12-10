@@ -966,6 +966,36 @@ class DiscoveryAvailabilityTests(unittest.TestCase):
         ]
         self.assertEqual(state_publishes[-1], {'state': 'online'})
 
+    def test_discovery_retries_when_gateway_sender_becomes_ready_later(self):
+        comm = self.make_ha_communicator()
+        comm._gateway_info = {
+            'esp3': {
+                'appVersion': '1.6.1.0',
+                'apiVersion': '1.5.1.231',
+                'chipId': '058ad7d1',
+                'appDescription': 'TCM515',
+            },
+        }
+        comm._on_connect(comm.mqtt, None, None, 0)
+
+        self.assertTrue(comm._discovery_pending)
+        self.assertEqual(
+            [json.loads(item['payload']) for item in comm.mqtt.published
+             if item['topic'] == 'enoceanmqtt/__system/state'],
+            [{'state': 'offline'}],
+        )
+
+        comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
+        comm._maybe_publish_bridge_online()
+
+        self.assertFalse(comm._discovery_pending)
+        self.assertTrue(any(item['topic'].endswith('/config') for item in comm.mqtt.published))
+        state_publishes = [
+            json.loads(item['payload']) for item in comm.mqtt.published
+            if item['topic'] == 'enoceanmqtt/__system/state'
+        ]
+        self.assertEqual(state_publishes[-1], {'state': 'online'})
+
     def test_learn_state_is_republished_when_learn_changes(self):
         comm = self.make_ha_communicator()
         comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
