@@ -688,9 +688,11 @@ class BridgeStateTests(unittest.TestCase):
 
     def test_gateway_info_retries_until_delayed_tcp_metadata_arrives(self):
         comm = self.make_communicator(prefix='custom/root/')
+        sent = []
         comm.enocean = types.SimpleNamespace(
+            _base_id=None,
             base_id=None,
-            send=lambda packet: None,
+            send=lambda packet: sent.append(packet),
             receive=types.SimpleNamespace(get=lambda block=True, timeout=None: (_ for _ in()).throw(queue.Empty)),
             is_alive=lambda: True,
             stop=lambda: None,
@@ -700,8 +702,10 @@ class BridgeStateTests(unittest.TestCase):
         comm._log_gateway_info()
         self.assertFalse(comm._gateway_info_logged)
         self.assertTrue(comm._gateway_info)
+        self.assertEqual(sent, [])
 
         comm.enocean.base_id = [0xFF, 0xCC, 0x96, 0x00]
+        comm.enocean._base_id = comm.enocean.base_id
         comm.enocean.send = lambda packet: None
         comm.enocean.receive = types.SimpleNamespace(
             get=lambda block=True, timeout=None: types.SimpleNamespace(

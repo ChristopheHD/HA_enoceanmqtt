@@ -364,9 +364,12 @@ class Communicator:
             else:
                 info[nested_name] = repr(nested)
 
-        esp3_info = self._collect_esp3_info()
-        if esp3_info:
-            info["esp3"] = esp3_info
+        if base_id is not None or getattr(self, "_gateway_base_id", None) is not None:
+            esp3_info = self._collect_esp3_info()
+            if esp3_info:
+                info["esp3"] = esp3_info
+        else:
+            logging.debug("Skipping ESP3 gateway info until the driver Base ID read completes")
         return info
 
     def _log_gateway_info(self):
