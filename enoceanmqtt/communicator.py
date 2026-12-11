@@ -48,6 +48,8 @@ class Communicator:
         self._shutdown_requested = False
         self._gateway_info_logged = False
         self._gateway_info = {}
+        self._gateway_base_id = None
+        self._gateway_info_retry_at = 0
         self.build_version = self._load_build_version()
         self.metrics = RuntimeMetrics(self.conf)
         self.liveness_probe = LivenessProbe(self.conf)
@@ -250,6 +252,14 @@ class Communicator:
                 return parsed
         return {}
 
+    def _driver_base_id(self):
+        """read the cached driver Base ID without triggering another queue read"""
+        if self.enocean is None:
+            return None
+        if hasattr(self.enocean, "_base_id"):
+            return self.enocean._base_id
+        return getattr(self.enocean, "base_id", None)
+
     def _collect_esp3_info(self, timeout=1.0):
         """try to fetch gateway version details through the communicator queue"""
         if self.enocean is None or not hasattr(self.enocean, "send") or not hasattr(self.enocean, "receive"):
@@ -266,37 +276,57 @@ class Communicator:
             logging.debug("Unable to send ESP3 version request: %s", error)
             return {}
         deadline = time.time() + timeout
-        while time.time() < deadline:
-            remaining = max(0.0, deadline - time.time())
-            try:
-                packet = self.enocean.receive.get(block=True, timeout=remaining)
-            except queue.Empty:
-                continue
-            if getattr(packet, "packet_type", None) != PACKET.RESPONSE:
-                logging.debug("Ignoring non-response packet while fetching ESP3 gateway info: %s", packet)
-                continue
-            payload = getattr(packet, "data", None)
-            if payload is None:
-                logging.debug("Ignoring ESP3 gateway info response without payload: %s", packet)
-                continue
-            try:
-                payload_length = len(payload)
-            except TypeError:
-                logging.debug("Ignoring ESP3 gateway info response with non-sized payload: %s", packet)
-                continue
-            if payload_length not in (33, 40):
-                logging.debug("Ignoring non-version ESP3 response while fetching gateway info: %s", packet)
-                continue
-            parsed = self._parse_esp3_version_response(bytes(payload)) or {}
-            if parsed:
-                parsed = {
+        deferred_packets = []
+        try:
+            while time.time() < deadline:
+                remaining = max(0.0, deadline - time.time())
+                try:
+                    packet = self.enocean.receive.get(block=True, timeout=remaining)
+                except queue.Empty:
+                    break
+                if getattr(packet, "packet_type", None) != PACKET.RESPONSE:
+                    deferred_packets.append(packet)
+                    continue
+                payload = getattr(packet, "data", None)
+                if payload is None:
+                    deferred_packets.append(packet)
+                    continue
+                try:
+                    payload_length = len(payload)
+                except TypeError:
+                    deferred_packets.append(packet)
+                    continue
+
+                if payload_length == 5 and payload[0] == 0x00:
+                    base_id = list(payload[1:5])
+                    self._gateway_base_id = self._format_gateway_value(base_id)
+                    self.enocean.base_id = base_id
+                    continue
+
+                if payload_length not in (33, 40):
+                    deferred_packets.append(packet)
+                    continue
+                parsed = self._parse_esp3_version_response(bytes(payload)) or {}
+                if not parsed:
+                    deferred_packets.append(packet)
+                    continue
+                parsed_version = {
                     key: parsed[key]
                     for key in ("appVersion", "apiVersion", "chipId", "appDescription")
                     if parsed.get(key) not in (None, "")
                 }
-                logging.debug("Received ESP3 gateway info: %s", parsed)
-                return parsed
-            logging.debug("ESP3 gateway info response could not be parsed: %s", payload)
+                logging.debug("Received ESP3 gateway info: %s", parsed_version)
+                return parsed_version
+        finally:
+            if deferred_packets:
+                receive_queue = self.enocean.receive
+                if hasattr(receive_queue, "mutex") and hasattr(receive_queue, "queue"):
+                    with receive_queue.mutex:
+                        receive_queue.queue.extendleft(reversed(deferred_packets))
+                        receive_queue.not_empty.notify_all()
+                else:
+                    for packet in deferred_packets:
+                        receive_queue.put(packet)
         logging.debug("No ESP3 gateway info response received within %.2fs", timeout)
         return {}
 
@@ -308,10 +338,13 @@ class Communicator:
             "driver": type(self.enocean).__name__,
         }
         # base_id is the only stable attribute exposed by the driver itself.
-        if hasattr(self.enocean, "base_id"):
-            formatted_value = self._format_gateway_value(getattr(self.enocean, "base_id"))
+        base_id = self._driver_base_id()
+        if base_id is not None:
+            formatted_value = self._format_gateway_value(base_id)
             if formatted_value is not None:
                 info["base_id"] = formatted_value
+        if getattr(self, "_gateway_base_id", None) is not None:
+            info["base_id"] = self._gateway_base_id
 
         # If the driver wraps a lower-level serial object, include a few of its
         # public fields as well. This stays best-effort and avoids hardcoding a
@@ -331,22 +364,43 @@ class Communicator:
             else:
                 info[nested_name] = repr(nested)
 
-        esp3_info = self._collect_esp3_info()
-        if esp3_info:
-            info["esp3"] = esp3_info
+        if base_id is not None or getattr(self, "_gateway_base_id", None) is not None:
+            esp3_info = self._collect_esp3_info()
+            if esp3_info:
+                info["esp3"] = esp3_info
+        else:
+            logging.debug("Skipping ESP3 gateway info until the driver Base ID read completes")
         return info
 
     def _log_gateway_info(self):
         """log gateway information once the driver has enough data"""
-        if self._gateway_info_logged:
+        cached_info = getattr(self, "_gateway_info", {}) or {}
+        if cached_info.get("base_id") and cached_info.get("esp3"):
             return
+        now = time.time()
+        if now < getattr(self, "_gateway_info_retry_at", 0):
+            return
+        self._gateway_info_retry_at = now + 5.0
         info = self._collect_gateway_info()
         if not info:
             return
-        self._gateway_info = info
-        logging.info("EnOcean gateway info: %s", info)
-        self._gateway_info_logged = True
-        self._on_gateway_info_updated()
+        old_info = getattr(self, "_gateway_info", {}) or {}
+        merged_info = dict(old_info)
+        merged_info.update(info)
+        for key in ("base_id", "esp3"):
+            if key in old_info and key not in info:
+                merged_info[key] = old_info[key]
+        changed = merged_info != old_info
+        self._gateway_info = merged_info
+
+        has_base_id = merged_info.get("base_id") not in (None, "")
+        has_esp3 = merged_info.get("esp3") not in (None, {})
+        if has_base_id or has_esp3:
+            self._gateway_info_logged = True
+        if changed:
+            logging.info("EnOcean gateway info: %s", merged_info)
+        if changed:
+            self._on_gateway_info_updated()
 
     def _on_gateway_info_updated(self):
         """hook called after gateway information has been collected"""
@@ -1166,7 +1220,7 @@ class Communicator:
                 # Request transmitter ID, if needed
                 if self.enocean_sender is None:
                     self.enocean_sender = self.enocean.base_id
-                    self._log_gateway_info()
+                self._log_gateway_info()
 
                 self._sync_heater_time()
 

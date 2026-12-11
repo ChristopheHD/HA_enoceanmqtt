@@ -234,9 +234,7 @@ class HACommunicator(Communicator):
             return False
         if not self._mqtt_connected or getattr(self, 'enocean_sender', None) is None:
             return False
-        # _log_gateway_info marks the attempt complete even when the gateway
-        # does not answer the ESP3 version request; that is the bounded fallback.
-        if not getattr(self, '_gateway_info_logged', False) and not getattr(self, '_gateway_info', {}):
+        if not getattr(self, '_gateway_info_logged', False):
             return False
 
         self._discovery_pending = False
@@ -246,13 +244,16 @@ class HACommunicator(Communicator):
 
     def _on_gateway_info_updated(self):
         """publish pending discovery after gateway metadata is collected"""
+        self._discovery_pending = True
         if self._publish_discovery_if_ready():
             self._maybe_publish_bridge_online()
 
     def _maybe_publish_bridge_online(self):
         """keep the bridge offline until its discovery has been published"""
         if getattr(self, '_discovery_pending', False):
-            return False
+            self._publish_discovery_if_ready()
+            if self._discovery_pending:
+                return False
         return super()._maybe_publish_bridge_online()
 
     def _on_mqtt_message(self, _mqtt_client, _userdata, msg):
