@@ -49,6 +49,7 @@ class TCPClientCommunicator(Communicator):
                 response_deadline = None
 
                 if pending_request is not None:
+                    self._response_deadline = time.monotonic() + self.RESPONSE_TIMEOUT
                     sock.sendall(bytearray(pending_request.build()))
                     response_deadline = time.monotonic() + self.RESPONSE_TIMEOUT
 
@@ -74,15 +75,10 @@ class TCPClientCommunicator(Communicator):
                             raise ConnectionError('TCP connection closed by gateway')
                         self._buffer.extend(bytearray(data))
                         try:
-                            receive_size = self.receive.qsize()
                             self.parse()
-                            if pending_request is not None:
-                                with self.receive.mutex:
-                                    new_packets = list(self.receive.queue)[receive_size:]
-                                if any(getattr(packet, 'packet_type', None) == PACKET.RESPONSE
-                                       for packet in new_packets):
-                                    pending_request = None
-                                    response_deadline = None
+                            if pending_request is not None and self._response_deadline is None:
+                                pending_request = None
+                                response_deadline = None
                         except Exception as e:
                             self.logger.error('Exception occured while parsing: ' + str(e))
 

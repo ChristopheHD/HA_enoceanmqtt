@@ -1,3 +1,5 @@
+import queue
+import types
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +32,7 @@ class FakeSocket:
         self.connect_error = connect_error
         self.receive_data = receive_data
         self.receive_error = receive_error
+        self.received = False
         self.closed = False
         self.sent = []
 
@@ -43,6 +46,11 @@ class FakeSocket:
     def recv(self, _size):
         if self.receive_error:
             raise self.receive_error
+        if self.receive_data and not self.received:
+            self.received = True
+            return self.receive_data
+        if self.receive_data:
+            raise ConnectionError('test socket closed after response')
         return self.receive_data
 
     def sendall(self, data):
@@ -91,13 +99,49 @@ class TCPClientCommunicatorTests(unittest.TestCase):
         with patch.object(tcpclientcommunicator, 'Packet', FakeCommandPacket), \
                 patch.object(tcpclientcommunicator.socket, 'socket',
                              side_effect=[timed_out_socket, reconnected_socket]), \
-                patch.object(tcpclientcommunicator.time, 'monotonic', side_effect=[0, 4, 8]):
+                patch.object(tcpclientcommunicator.time, 'monotonic', side_effect=[0, 4, 8, 8]):
             communicator.run()
 
         self.assertEqual(timed_out_socket.sent, [b'command'])
         self.assertEqual(reconnected_socket.sent, [b'command'])
         self.assertTrue(timed_out_socket.closed)
         self.assertTrue(reconnected_socket.closed)
+
+    def test_response_clears_watchdog_even_when_consumer_drains_queue(self):
+        communicator = tcpclientcommunicator.TCPClientCommunicator('gateway', 5100)
+        communicator._stop_flag = StopFlag(stop_after_waits=1)
+        communicator.receive = queue.Queue()
+        communicator._response_deadline = None
+        communicator._buffer = []
+        command = FakeCommandPacket(5, [0x03])
+        packets = iter([command])
+
+        def get_packet():
+            packet = next(packets, None)
+            if packet:
+                communicator._response_deadline = 1
+            return packet
+
+        communicator._get_from_send_queue = get_packet
+        response_socket = FakeSocket(receive_data=b'response')
+        reconnected_socket = FakeSocket(receive_data=b'')
+
+        def parse_response():
+            communicator.receive.get_nowait()
+            communicator._response_deadline = None
+
+        communicator.parse = parse_response
+        communicator.receive.put(types.SimpleNamespace(packet_type=2))
+
+        with patch.object(tcpclientcommunicator, 'Packet', FakeCommandPacket), \
+                patch.object(tcpclientcommunicator.socket, 'socket',
+                             side_effect=[response_socket, reconnected_socket]), \
+                patch.object(tcpclientcommunicator.time, 'monotonic', return_value=0):
+            communicator.run()
+
+        self.assertEqual(response_socket.sent, [b'command'])
+        self.assertEqual(reconnected_socket.sent, [])
+        self.assertEqual(communicator.receive.qsize(), 0)
 
 
 if __name__ == '__main__':
