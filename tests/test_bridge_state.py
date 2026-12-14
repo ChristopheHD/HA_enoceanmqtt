@@ -388,6 +388,17 @@ class BridgeStateTests(unittest.TestCase):
         self.assertTrue(comm._shutdown_requested)
         self.assertIn(('loop_stop',), comm.mqtt.events)
 
+    def test_gateway_info_is_rechecked_after_sender_is_known(self):
+        comm = self.make_communicator()
+        comm.enocean = LoopOnceEnocean()
+        comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
+        checks = []
+        comm._log_gateway_info = lambda: checks.append(True)
+
+        comm.run()
+
+        self.assertTrue(checks)
+
     def test_online_is_republished_after_mqtt_reconnect(self):
         comm = self.make_communicator(prefix='custom/root/')
         comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
@@ -514,6 +525,7 @@ class BridgeStateTests(unittest.TestCase):
     def test_esp3_collection_reads_version_when_sent_through_communicator(self):
         comm = self.make_communicator(prefix='custom/root/')
         comm.enocean = types.SimpleNamespace(
+            base_id=None,
             port='/dev/ttyUSB0',
             sent=[],
             is_alive=lambda: True,
@@ -578,9 +590,12 @@ class BridgeStateTests(unittest.TestCase):
                     raise queue.Empty
                 return self.packets.pop(0)
 
+            def put(self, packet):
+                self.packets.append(packet)
+
         unrelated_packet = types.SimpleNamespace(
             packet_type=2,
-            data=[0x00, 0xff, 0xeb, 0xe8, 0x80],
+            data=[0x01, 0xff, 0xeb, 0xe8, 0x80],
         )
         version_packet = types.SimpleNamespace(
             packet_type=2,
@@ -609,12 +624,13 @@ class BridgeStateTests(unittest.TestCase):
             'chipId': '058ad7d1',
             'appDescription': 'GATEWAYCTRL',
         })
+        self.assertIs(comm.enocean.receive.get(), unrelated_packet)
         self.assertEqual(len(comm.enocean.sent), 1)
 
-    def test_esp3_collection_ignores_base_id_response_before_version(self):
+    def test_esp3_collection_keeps_radio_and_uses_base_id_response_before_version(self):
         comm = self.make_communicator(prefix='custom/root/')
         comm.enocean = types.SimpleNamespace(
-            base_id=[0xFF, 0xEB, 0xE8, 0x80],
+            base_id=None,
             port='/dev/ttyUSB0',
             sent=[],
             is_alive=lambda: True,
@@ -630,10 +646,14 @@ class BridgeStateTests(unittest.TestCase):
                     raise queue.Empty
                 return self.packets.pop(0)
 
+            def put(self, packet):
+                self.packets.append(packet)
+
         base_id_packet = types.SimpleNamespace(
             packet_type=2,
             data=[0x00, 0xFF, 0xEB, 0xE8, 0x80],
         )
+        radio_packet = types.SimpleNamespace(packet_type=1, data=[0x84, 0x4E, 0x35])
         version_packet = types.SimpleNamespace(
             packet_type=2,
             data=[
@@ -647,7 +667,7 @@ class BridgeStateTests(unittest.TestCase):
                 0x00, 0x00, 0x00, 0x00, 0x00,
             ],
         )
-        comm.enocean.receive = FakeResponseQueue([base_id_packet, version_packet])
+        comm.enocean.receive = FakeResponseQueue([radio_packet, base_id_packet, version_packet])
 
         def fake_send(packet):
             comm.enocean.sent.append(packet)
@@ -661,7 +681,54 @@ class BridgeStateTests(unittest.TestCase):
             'chipId': '058ad7d1',
             'appDescription': 'GATEWAYCTRL',
         })
+        self.assertEqual(comm._gateway_base_id, 'FF:EB:E8:80')
+        self.assertEqual(comm.enocean.base_id, [0xFF, 0xEB, 0xE8, 0x80])
+        self.assertIs(comm.enocean.receive.get(), radio_packet)
         self.assertEqual(len(comm.enocean.sent), 1)
+
+    def test_gateway_info_retries_until_delayed_tcp_metadata_arrives(self):
+        comm = self.make_communicator(prefix='custom/root/')
+        sent = []
+        comm.enocean = types.SimpleNamespace(
+            _base_id=None,
+            base_id=None,
+            send=lambda packet: sent.append(packet),
+            receive=types.SimpleNamespace(get=lambda block=True, timeout=None: (_ for _ in()).throw(queue.Empty)),
+            is_alive=lambda: True,
+            stop=lambda: None,
+        )
+
+        comm._gateway_info_retry_at = 0
+        comm._log_gateway_info()
+        self.assertFalse(comm._gateway_info_logged)
+        self.assertTrue(comm._gateway_info)
+        self.assertEqual(sent, [])
+
+        comm.enocean.base_id = [0xFF, 0xCC, 0x96, 0x00]
+        comm.enocean._base_id = comm.enocean.base_id
+        comm.enocean.send = lambda packet: None
+        comm.enocean.receive = types.SimpleNamespace(
+            get=lambda block=True, timeout=None: types.SimpleNamespace(
+                packet_type=2,
+                data=[
+                    0x00,
+                    0x02, 0x0f, 0x00, 0x00,
+                    0x02, 0x06, 0x09, 0x00,
+                    0x05, 0x8a, 0xd7, 0xd1, 0x45,
+                    0x4f, 0x01, 0x03, 0x47,
+                    0x41, 0x54, 0x45, 0x57, 0x41, 0x59,
+                    0x43, 0x54, 0x52, 0x4c,
+                    0x00, 0x00, 0x00, 0x00, 0x00,
+                ],
+            )
+        )
+        comm._gateway_info_retry_at = 0
+        comm.enocean_sender = comm.enocean.base_id
+        comm._log_gateway_info()
+
+        self.assertTrue(comm._gateway_info_logged)
+        self.assertEqual(comm._gateway_info['base_id'], 'FF:CC:96:00')
+        self.assertEqual(comm._gateway_info['esp3']['appDescription'], 'GATEWAYCTRL')
 
 class DiscoveryAvailabilityTests(unittest.TestCase):
     def make_ha_communicator(self):
@@ -959,6 +1026,36 @@ class DiscoveryAvailabilityTests(unittest.TestCase):
         comm._gateway_info_logged = True
         comm._on_gateway_info_updated()
 
+        self.assertTrue(any(item['topic'].endswith('/config') for item in comm.mqtt.published))
+        state_publishes = [
+            json.loads(item['payload']) for item in comm.mqtt.published
+            if item['topic'] == 'enoceanmqtt/__system/state'
+        ]
+        self.assertEqual(state_publishes[-1], {'state': 'online'})
+
+    def test_discovery_retries_when_gateway_sender_becomes_ready_later(self):
+        comm = self.make_ha_communicator()
+        comm._gateway_info = {
+            'esp3': {
+                'appVersion': '1.6.1.0',
+                'apiVersion': '1.5.1.231',
+                'chipId': '058ad7d1',
+                'appDescription': 'TCM515',
+            },
+        }
+        comm._on_connect(comm.mqtt, None, None, 0)
+
+        self.assertTrue(comm._discovery_pending)
+        self.assertEqual(
+            [json.loads(item['payload']) for item in comm.mqtt.published
+             if item['topic'] == 'enoceanmqtt/__system/state'],
+            [{'state': 'offline'}],
+        )
+
+        comm.enocean_sender = [0x11, 0x22, 0x33, 0x44]
+        comm._maybe_publish_bridge_online()
+
+        self.assertFalse(comm._discovery_pending)
         self.assertTrue(any(item['topic'].endswith('/config') for item in comm.mqtt.published))
         state_publishes = [
             json.loads(item['payload']) for item in comm.mqtt.published
